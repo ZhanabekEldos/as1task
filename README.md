@@ -1,155 +1,58 @@
-# AP2 Assignment 1 — Clean Architecture based Microservices (Order & Payment)
+# AP2 Assignment 2 — gRPC Migration & Contract-First Development
 
-This project implements a **two-service platform in Go** using **Clean Architecture**, **Gin**, **REST-only communication**, and **PostgreSQL**.
+This project is a continuation of Assignment 1.
+
+In Assignment 1, Order Service and Payment Service communicated using REST.
+
+In Assignment 2, internal communication was migrated from REST to gRPC.
+
+## Repositories
+
+Main Repository:  
+https://github.com/ZhanabekEldos/as1task/tree/assignment2
+
+Proto Repository:  
+https://github.com/ZhanabekEldos/ap2-protos-As2-
+
+Generated Code Repository:  
+https://github.com/ZhanabekEldos/ap2-generated-As2-
 
 ## Services
 
-1. **Order Service**  
-   Owns orders, order state transitions, and orchestration of payment authorization.
+### Order Service
 
-2. **Payment Service**  
-   Owns payments, transaction validation, and payment authorization rules.
+Order Service is responsible for:
 
-## Assignment Compliance
+- creating orders
+- getting orders
+- cancelling orders
+- calling Payment Service through gRPC
+- providing gRPC server-side streaming for order status updates
 
-### Clean Architecture
-Each service is organized as:
+Ports:
 
-```text
-service/
-├── cmd/service-name/main.go
-├── internal/
-│   ├── app/
-│   ├── domain/
-│   ├── repository/
-│   ├── transport/http/
-│   └── usecase/
-├── migrations/
-└── README.md
-```
+- REST API: `8080`
+- gRPC Streaming: `50052`
 
-### Microservice Rules
-- **Database per service**: separate PostgreSQL databases (`order_db`, `payment_db`)
-- **No shared code/models**: each service defines its own internal entities
-- **REST only**: Order Service calls Payment Service over HTTP using a custom `http.Client`
-- **Manual DI**: dependencies are wired in each service `main.go`
+### Payment Service
 
-### Business Rules
-- Money uses **int64**
-- Order amount must be **> 0**
-- `Paid` orders cannot be cancelled
-- Payment is **Declined** if amount > `100000`
-- Order Service uses `http.Client{Timeout: 2 * time.Second}`
-- If Payment Service is unavailable, Order Service returns **503 Service Unavailable**
-- In this implementation, when payment request fails due to unavailability/timeout, the order is marked as **Failed**.
-  - Why this choice: the system attempted synchronous payment authorization as part of order creation, so the final observable result of that attempt is failure.
+Payment Service is responsible for:
 
-## Architecture Diagram
+- processing payments
+- saving payment information
+- returning payment status through gRPC
+
+Port:
+
+- gRPC Server: `50051`
+
+## Architecture
 
 ```mermaid
 flowchart LR
-    Client --> OS[Order Service]
-    Client --> PS[Payment Service]
+    User[User / Postman] -->|REST| OS[Order Service]
+    OS -->|gRPC ProcessPayment| PS[Payment Service]
+    SC[Stream Client] -->|gRPC SubscribeToOrderUpdates| OS
 
     OS --> ODB[(order_db)]
     PS --> PDB[(payment_db)]
-
-    OS -- REST POST /payments --> PS
-
-    subgraph Order_Service_Clean_Architecture
-      OH[HTTP Handlers] --> OUC[Use Cases]
-      OUC --> ORP[Repository Port]
-      OUC --> OPP[Payment Client Port]
-      ORP --> ORI[Postgres Repository]
-    end
-
-    subgraph Payment_Service_Clean_Architecture
-      PH[HTTP Handlers] --> PUC[Use Cases]
-      PUC --> PRP[Repository Port]
-      PRP --> PRI[Postgres Repository]
-    end
-```
-
-## Order Service API
-
-### Create order
-```bash
-curl -X POST http://localhost:8080/orders \
-  -H "Content-Type: application/json" \
-  -d '{"customer_id":"cust-1","item_name":"Laptop Bag","amount":15000}'
-```
-
-### Get order
-```bash
-curl http://localhost:8080/orders/<order_id>
-```
-
-### Cancel order
-```bash
-curl -X PATCH http://localhost:8080/orders/<order_id>/cancel
-```
-
-## Payment Service API
-
-### Create payment
-```bash
-curl -X POST http://localhost:8081/payments \
-  -H "Content-Type: application/json" \
-  -d '{"order_id":"<order_id>","amount":15000}'
-```
-
-### Get payment by order id
-```bash
-curl http://localhost:8081/payments/<order_id>
-```
-
-## Idempotency Bonus
-Implemented for `POST /orders` using the `Idempotency-Key` header:
-- if the same key is sent again, the original order is returned instead of creating a duplicate.
-
-## How to Run
-
-### Option 1 — Docker Compose
-```bash
-docker compose up --build
-```
-
-Services:
-- Order Service: `http://localhost:8080`
-- Payment Service: `http://localhost:8081`
-
-Databases:
-- order-db: `localhost:5433`
-- payment-db: `localhost:5434`
-
-## Environment Variables
-
-### Order Service
-- `ORDER_DB_DSN`
-- `PAYMENT_SERVICE_URL`
-- `PORT`
-
-### Payment Service
-- `PAYMENT_DB_DSN`
-- `PORT`
-
-## Failure Handling
-If Payment Service is down:
-1. Order Service request does **not hang**
-2. HTTP client timeout is **2 seconds**
-3. Order Service responds with **503**
-4. Order status becomes **Failed**
-
-## Defense Talking Points
-- Why separate DBs matter: avoids tight coupling and preserves bounded contexts
-- Why use ports/interfaces: business logic depends on abstractions, not frameworks
-- Why handlers are thin: they only map HTTP ↔ use case
-- Why `int64` for money: safe financial calculations
-- Why manual DI: explicit composition root, easy to replace implementations for tests
-
-## Submission
-Zip this folder as:
-
-```text
-AP2_Assignment1_name_surname_group.zip
-```
