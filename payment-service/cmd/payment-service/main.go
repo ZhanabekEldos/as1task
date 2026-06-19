@@ -3,20 +3,23 @@ package main
 import (
 	"context"
 	"log"
+	"net"
 	"os"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/grpc"
 
-	"payment-service/internal/app"
+	paymentpb "github.com/ZhanabekEldos/ap2-generated/payment"
+
 	"payment-service/internal/repository/postgres"
-	httptransport "payment-service/internal/transport/http"
+	grpctransport "payment-service/internal/transport/grpc"
 	"payment-service/internal/usecase"
 )
 
 func main() {
 	dsn := getEnv("PAYMENT_DB_DSN", "postgres://postgres:postgres@localhost:5434/payment_db?sslmode=disable")
-	port := getEnv("PORT", "8081")
+	grpcPort := getEnv("GRPC_PORT", "50051")
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -33,12 +36,21 @@ func main() {
 
 	paymentRepo := postgres.NewPaymentRepository(db)
 	paymentUC := usecase.NewPaymentUseCase(paymentRepo)
-	handler := httptransport.NewHandler(paymentUC)
-	router := app.NewRouter(handler)
 
-	log.Printf("payment-service listening on :%s", port)
-	if err := router.Run(":" + port); err != nil {
-		log.Fatalf("server failed: %v", err)
+	lis, err := net.Listen("tcp", ":"+grpcPort)
+	if err != nil {
+		log.Fatalf("failed to listen on port %s: %v", grpcPort, err)
+	}
+
+	grpcServer := grpc.NewServer()
+	paymentServer := grpctransport.NewPaymentServer(paymentUC)
+
+	paymentpb.RegisterPaymentServiceServer(grpcServer, paymentServer)
+
+	log.Printf("payment-service gRPC listening on :%s", grpcPort)
+
+	if err := grpcServer.Serve(lis); err != nil {
+		log.Fatalf("failed to serve gRPC server: %v", err)
 	}
 }
 
